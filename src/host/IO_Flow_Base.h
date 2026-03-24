@@ -66,6 +66,7 @@ namespace Host_Components
 		uint32_t Get_min_end_to_end_request_delay();//in microseconds
 		uint32_t Get_max_end_to_end_request_delay();//in microseconds
 		void Report_results_in_XML(std::string name_prefix, Utils::XmlWriter& xmlwriter);
+		virtual unsigned int Get_total_replay_count() const { return 1; }
 		virtual void Get_statistics(Utils::Workload_Statistics& stats, LPA_type(*Convert_host_logical_address_to_device_address)(LHA_type lha),
 			page_status_type(*Find_NVM_subunit_access_bitmap)(LHA_type lha)) = 0;
 	protected:
@@ -103,6 +104,19 @@ namespace Host_Components
 		sim_time_type STAT_min_request_delay, STAT_min_request_delay_read, STAT_min_request_delay_write;
 		sim_time_type STAT_max_request_delay, STAT_max_request_delay_read, STAT_max_request_delay_write;
 		sim_time_type STAT_transferred_bytes_total, STAT_transferred_bytes_read, STAT_transferred_bytes_write;
+		sim_time_type STAT_first_read_completion_time, STAT_last_read_completion_time;
+
+		//IFP GEMV specific statistics (subset of read stats, tracked separately)
+		unsigned int STAT_generated_ifp_request_count;
+		unsigned int STAT_serviced_ifp_request_count;
+		sim_time_type STAT_sum_device_response_time_ifp;
+		sim_time_type STAT_min_device_response_time_ifp;
+		sim_time_type STAT_max_device_response_time_ifp;
+		sim_time_type STAT_sum_request_delay_ifp;
+		sim_time_type STAT_min_request_delay_ifp;
+		sim_time_type STAT_max_request_delay_ifp;
+		sim_time_type STAT_transferred_bytes_ifp;
+
 		int progress;
 		int next_progress_step = 0;
 

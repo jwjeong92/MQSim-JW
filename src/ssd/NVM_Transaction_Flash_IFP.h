@@ -30,6 +30,8 @@ namespace SSD_Components
 		bool ECC_retry_needed;
 		unsigned int ECC_retry_count;
 		bool Aggregation_complete;
+		unsigned int IFP_result_data_size; // Bytes to transfer through channel (result vector per page)
+		bool IFP_offchip_fallback;         // true → on-chip ECC exhausted; full page transferred via channel
 	};
 }
 

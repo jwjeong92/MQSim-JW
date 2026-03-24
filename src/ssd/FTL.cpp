@@ -30,7 +30,7 @@ namespace SSD_Components
 		// ECC Engine: Power-law RBER model parameters for 72-layer TLC NAND
 		// Model: RBER = epsilon + alpha*(cycles^k) + beta*(cycles^m)*(time^n) + gamma*(cycles^p)*(reads^q)
 		// Parameters from lib/rber_model_example.py (72-layer TLC)
-		unsigned int page_size_bits = page_size_in_sectors * SECTOR_SIZE_IN_BYTE * 8;
+		unsigned int page_size_bytes = page_size_in_sectors * SECTOR_SIZE_IN_BYTE;
 		ECC = new ECC_Engine(
 			1.48e-03,  // epsilon: base RBER (fresh flash)
 			3.90e-10,  // alpha: wear-out coefficient
@@ -41,14 +41,29 @@ namespace SSD_Components
 			3.73e-09,  // gamma: read disturb coefficient
 			0.33,      // p: read disturb PE cycle exponent
 			1.71,      // q: read disturb read count exponent
-			page_size_bits,  // page size in bits
-			Flash_Parameter_Set::ECC_Correction_Capability,  // correction_capability (from XML config)
-			Flash_Parameter_Set::IFP_ECC_Decode_Latency,     // decode_latency (from XML config)
-			Flash_Parameter_Set::IFP_ECC_Max_Retries         // max_retries (from XML config)
+			page_size_bytes,  // page size in bytes
+			// off-chip ECC (controller-side)
+			Flash_Parameter_Set::ECC_Correction_Capability,  // offchip_cap
+			Flash_Parameter_Set::ECC_Codeword_Size,           // offchip_cw_bytes
+			Flash_Parameter_Set::IFP_ECC_Decode_Latency,      // offchip_decode_lat
+			Flash_Parameter_Set::IFP_ECC_Retry_Latency,       // offchip_retry_lat
+			Flash_Parameter_Set::IFP_ECC_Max_Retries,         // offchip_max_retries
+			// on-chip ECC (in-flash die, for IFP)
+			Flash_Parameter_Set::OnChip_ECC_Correction_Capability, // onchip_cap
+			Flash_Parameter_Set::OnChip_ECC_Codeword_Size,          // onchip_cw_bytes
+			Flash_Parameter_Set::IFP_ECC_Decode_Latency,            // onchip_decode_lat (same as off-chip per spec)
+			Flash_Parameter_Set::IFP_ECC_Retry_Latency,             // onchip_retry_lat
+			Flash_Parameter_Set::IFP_ECC_Max_Retries,               // onchip_max_retries
+			Flash_Parameter_Set::ECC_Error_Reduction_Rate,   // error_reduction_rate (default 0.5)
+			Flash_Parameter_Set::ECC_Fixed_RBER,             // fixed_rber (0 = use model)
+			Flash_Parameter_Set::ECC_Fixed_Retry_Count,      // fixed_retry_count (-1 = use model)
+			Flash_Parameter_Set::ECC_Use_Binomial,           // use_binomial
+			(unsigned int)seed                               // RNG seed
 		);
 
-		// IFP Aggregation Unit: controller-level mode, 100ns DRAM access per partial result
-		Aggregation_Unit = new IFP_Aggregation_Unit(IFP_Aggregation_Mode::CONTROLLER_LEVEL, 100);
+		// IFP Aggregation Unit: mode from XML config, 100ns DRAM access per partial result
+		Aggregation_Unit = new IFP_Aggregation_Unit(
+			static_cast<IFP_Aggregation_Mode>(Flash_Parameter_Set::IFP_Aggregation_Mode), 100);
 	}
 
 	FTL::~FTL()
@@ -929,6 +944,10 @@ namespace SSD_Components
 
 		attr = "Total_Read_Reclaim_Migrations";
 		val = std::to_string(Stats::Total_read_reclaim_migrations);
+		xmlwriter.Write_attribute_string_inline(attr, val);
+
+		attr = "Total_IFP_Offchip_Fallbacks";
+		val = std::to_string(Stats::Total_IFP_offchip_fallbacks);
 		xmlwriter.Write_attribute_string_inline(attr, val);
 
 		xmlwriter.Write_end_element_tag();

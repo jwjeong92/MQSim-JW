@@ -43,6 +43,7 @@ namespace SSD_Components
 		static unsigned long Total_ECC_failures;
 		static unsigned long Total_ECC_retries;
 		static unsigned long Total_ECC_uncorrectable;
+		static unsigned long Total_IFP_offchip_fallbacks;
 	};
 }
 

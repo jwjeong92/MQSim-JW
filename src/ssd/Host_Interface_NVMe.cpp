@@ -4,6 +4,7 @@
 #include "NVM_Transaction_Flash_RD.h"
 #include "NVM_Transaction_Flash_WR.h"
 #include "NVM_Transaction_Flash_IFP.h"
+#include "../exec/Flash_Parameter_Set.h"
 
 namespace SSD_Components
 {
@@ -107,6 +108,14 @@ inline void Input_Stream_Manager_NVMe::Handle_serviced_request(User_Request *req
 	//If this is a read or IFP_GEMV request, then the read data should be written to host memory
 	if (request->Type == UserRequestType::READ || request->Type == UserRequestType::IFP_GEMV)
 	{
+		// IFP: only the result vector is sent to host, not the full weight data
+		if (request->Type == UserRequestType::IFP_GEMV &&
+			Flash_Parameter_Set::IFP_Enabled && Flash_Parameter_Set::IFP_Input_Dim > 0) {
+			unsigned int sectors_per_page = Flash_Parameter_Set::Page_Capacity / SECTOR_SIZE_IN_BYTE;
+			unsigned int pages_in_request = (request->SizeInSectors + sectors_per_page - 1) / sectors_per_page;
+			unsigned int result_per_page = Flash_Parameter_Set::Page_Capacity / Flash_Parameter_Set::IFP_Input_Dim;
+			request->Size_in_byte = pages_in_request * result_per_page;
+		}
 		((Host_Interface_NVMe *)host_interface)->request_fetch_unit->Send_read_data(request);
 	}
 
@@ -206,6 +215,13 @@ void Input_Stream_Manager_NVMe::segment_user_request(User_Request *user_request)
 		{
 			NVM_Transaction_Flash_IFP *transaction = new NVM_Transaction_Flash_IFP(Transaction_Source_Type::USERIO, user_request->Stream_id,
 																				   transaction_size * SECTOR_SIZE_IN_BYTE, lpa, NO_PPA, user_request, user_request->Priority_class, 0, access_status_bitmap, CurrentTimeStamp);
+			// IFP result is much smaller than full page: only the output vector portion
+			// result_bytes_per_page = Page_Capacity / IFP_Input_Dim
+			if (Flash_Parameter_Set::IFP_Enabled && Flash_Parameter_Set::IFP_Input_Dim > 0) {
+				transaction->IFP_result_data_size = Flash_Parameter_Set::Page_Capacity / Flash_Parameter_Set::IFP_Input_Dim;
+			} else {
+				transaction->IFP_result_data_size = transaction_size * SECTOR_SIZE_IN_BYTE;
+			}
 			user_request->Transaction_list.push_back(transaction);
 			input_streams[user_request->Stream_id]->STAT_number_of_read_transactions++;
 		}

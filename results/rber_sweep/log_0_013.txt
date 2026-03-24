@@ -1,0 +1,65 @@
+MQSim started at Sat Feb 14 13:05:07 2026
+
+******************************
+Executing scenario 1 out of 1 .......
+Investigating input trace file: traces/llm/llama7b_ifp.trace
+Trace file: traces/llm/llama7b_ifp.trace seems healthy
+[>                   ]  0% progress in Host.IO_Flow.Trace.traces/llm/llama7b_ifp.trace
+
+* Replay round 1of 10 started  forHost.IO_Flow.Trace.traces/llm/llama7b_ifp.trace
+* Replay round 2of 10 started  forHost.IO_Flow.Trace.traces/llm/llama7b_ifp.trace
+* Replay round 3of 10 started  forHost.IO_Flow.Trace.traces/llm/llama7b_ifp.trace
+* Replay round 4of 10 started  forHost.IO_Flow.Trace.traces/llm/llama7b_ifp.trace
+* Replay round 5of 10 started  forHost.IO_Flow.Trace.traces/llm/llama7b_ifp.trace
+* Replay round 6of 10 started  forHost.IO_Flow.Trace.traces/llm/llama7b_ifp.trace
+* Replay round 7of 10 started  forHost.IO_Flow.Trace.traces/llm/llama7b_ifp.trace
+* Replay round 8of 10 started  forHost.IO_Flow.Trace.traces/llm/llama7b_ifp.trace
+* Replay round 9of 10 started  forHost.IO_Flow.Trace.traces/llm/llama7b_ifp.trace
+[=>                  ]  5% progress in Host.IO_Flow.Trace.traces/llm/llama7b_ifp.trace
+
+[==>                 ]  10% progress in Host.IO_Flow.Trace.traces/llm/llama7b_ifp.trace
+
+[===>                ]  15% progress in Host.IO_Flow.Trace.traces/llm/llama7b_ifp.trace
+
+[====>               ]  20% progress in Host.IO_Flow.Trace.traces/llm/llama7b_ifp.trace
+
+[=====>              ]  25% progress in Host.IO_Flow.Trace.traces/llm/llama7b_ifp.trace
+
+[======>             ]  30% progress in Host.IO_Flow.Trace.traces/llm/llama7b_ifp.trace
+
+[=======>            ]  35% progress in Host.IO_Flow.Trace.traces/llm/llama7b_ifp.trace
+
+[========>           ]  40% progress in Host.IO_Flow.Trace.traces/llm/llama7b_ifp.trace
+
+[=========>          ]  45% progress in Host.IO_Flow.Trace.traces/llm/llama7b_ifp.trace
+
+[==========>         ]  50% progress in Host.IO_Flow.Trace.traces/llm/llama7b_ifp.trace
+
+[===========>        ]  55% progress in Host.IO_Flow.Trace.traces/llm/llama7b_ifp.trace
+
+[============>       ]  60% progress in Host.IO_Flow.Trace.traces/llm/llama7b_ifp.trace
+
+[=============>      ]  65% progress in Host.IO_Flow.Trace.traces/llm/llama7b_ifp.trace
+
+[==============>     ]  70% progress in Host.IO_Flow.Trace.traces/llm/llama7b_ifp.trace
+
+[===============>    ]  75% progress in Host.IO_Flow.Trace.traces/llm/llama7b_ifp.trace
+
+[================>   ]  80% progress in Host.IO_Flow.Trace.traces/llm/llama7b_ifp.trace
+
+[=================>  ]  85% progress in Host.IO_Flow.Trace.traces/llm/llama7b_ifp.trace
+
+[==================> ]  90% progress in Host.IO_Flow.Trace.traces/llm/llama7b_ifp.trace
+
+[===================>]  95% progress in Host.IO_Flow.Trace.traces/llm/llama7b_ifp.trace
+
+[====================]  100% progress in Host.IO_Flow.Trace.traces/llm/llama7b_ifp.trace
+
+MQSim finished at Sat Feb 14 13:05:28 2026
+
+Total simulation time: 0:0:21
+
+Writing results to output file .......
+Flow Host.IO_Flow.Trace.traces/llm/llama7b_ifp.trace - total requests generated: 4588800 total requests serviced:4588800
+                   - device response time: 1603604 (us) end-to-end request delay:56596100 (us)
+Simulation complete; Press any key to exit.

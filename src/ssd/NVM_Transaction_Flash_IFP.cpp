@@ -9,7 +9,8 @@ namespace SSD_Components
 		page_status_type read_sectors_bitmap, data_timestamp_type data_timestamp) :
 		NVM_Transaction_Flash(source, Transaction_Type::IFP_GEMV, stream_id, data_size_in_byte, lpa, ppa, related_user_IO_request, IO_Flow_Priority_Class::UNDEFINED),
 		Content(content), read_sectors_bitmap(read_sectors_bitmap), DataTimeStamp(data_timestamp),
-		Partial_dot_product_result(0.0), ECC_retry_needed(false), ECC_retry_count(0), Aggregation_complete(false)
+		Partial_dot_product_result(0.0), ECC_retry_needed(false), ECC_retry_count(0), Aggregation_complete(false),
+		IFP_result_data_size(0), IFP_offchip_fallback(false)
 	{
 	}
 
@@ -19,7 +20,8 @@ namespace SSD_Components
 		page_status_type read_sectors_bitmap, data_timestamp_type data_timestamp) :
 		NVM_Transaction_Flash(source, Transaction_Type::IFP_GEMV, stream_id, data_size_in_byte, lpa, ppa, address, related_user_IO_request, IO_Flow_Priority_Class::UNDEFINED),
 		Content(content), read_sectors_bitmap(read_sectors_bitmap), DataTimeStamp(data_timestamp),
-		Partial_dot_product_result(0.0), ECC_retry_needed(false), ECC_retry_count(0), Aggregation_complete(false)
+		Partial_dot_product_result(0.0), ECC_retry_needed(false), ECC_retry_count(0), Aggregation_complete(false),
+		IFP_result_data_size(0), IFP_offchip_fallback(false)
 	{
 	}
 
@@ -30,7 +32,8 @@ namespace SSD_Components
 		page_status_type read_sectors_bitmap, data_timestamp_type data_timestamp) :
 		NVM_Transaction_Flash(source, Transaction_Type::IFP_GEMV, stream_id, data_size_in_byte, lpa, ppa, related_user_IO_request, priority_class),
 		Content(content), read_sectors_bitmap(read_sectors_bitmap), DataTimeStamp(data_timestamp),
-		Partial_dot_product_result(0.0), ECC_retry_needed(false), ECC_retry_count(0), Aggregation_complete(false)
+		Partial_dot_product_result(0.0), ECC_retry_needed(false), ECC_retry_count(0), Aggregation_complete(false),
+		IFP_result_data_size(0), IFP_offchip_fallback(false)
 	{
 	}
 }

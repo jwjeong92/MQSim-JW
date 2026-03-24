@@ -1,5 +1,6 @@
 #include <stdexcept>
 #include "../sim/Engine.h"
+#include "../exec/Flash_Parameter_Set.h"
 #include "NVM_PHY_ONFI_NVDDR2.h"
 #include "Stats.h"
 #include "Flash_Block_Manager_Base.h"
@@ -360,14 +361,14 @@ namespace SSD_Components {
 		channels[((NVM::FlashMemory::Physical_Page_Address*)address)->ChannelID]->Chips[((NVM::FlashMemory::Physical_Page_Address*)address)->ChipID]->Change_memory_status_preconditioning(address, status_info);
 	}
 
-	void copy_read_data_to_transaction(NVM_Transaction_Flash_RD* read_transaction, NVM::FlashMemory::Flash_Command* command)
+	void copy_read_data_to_transaction(NVM_Transaction_Flash* transaction, NVM::FlashMemory::Flash_Command* command)
 	{
 		int i = 0;
 		for (auto &address : command->Address) {
 			// check if we are not reading a page that has not been written before
-			if (address.PlaneID == read_transaction->Address.PlaneID &&
+			if (address.PlaneID == transaction->Address.PlaneID &&
 				   command->Meta_data[i].LPA != NO_LPA) {
-				read_transaction->LPA = command->Meta_data[i].LPA;
+				transaction->LPA = command->Meta_data[i].LPA;
 			}
 			i++;
 		}
@@ -450,7 +451,7 @@ namespace SSD_Components {
 			case NVDDR2_SimEventType::READ_DATA_TRANSFERRED:
 				//DEBUG2("Chip " << targetChip->ChannelID << ", " << targetChip->ChipID << ", " << dieBKE->ActiveTransactions.front()->Address.DieID << ": READ_DATA_TRANSFERRED ")
 				targetChip->EndDataOutXfer(dieBKE->ActiveCommand);
-				copy_read_data_to_transaction((NVM_Transaction_Flash_RD*)dieBKE->ActiveTransfer, dieBKE->ActiveCommand);
+				copy_read_data_to_transaction(dieBKE->ActiveTransfer, dieBKE->ActiveCommand);
 	#if 0
 				if (tr->ExecutionMode != ExecutionModeType::COPYBACK)
 	#endif
@@ -585,42 +586,58 @@ namespace SSD_Components {
 							page_reads = (double)block->Read_count / pages_per_block;
 						}
 
-						// Call ECC with power-law RBER model parameters
-						int retry_count = _my_instance->ecc_engine->Attempt_correction(
-							block->Erase_count,
-							retention_time_hours,
-							page_reads  // Now using actual page-level read count!
-						);
-
-						sim_time_type ecc_latency = _my_instance->ecc_engine->Get_ECC_latency(retry_count);
+						// ECC dispatch: IFP uses on-chip ECC first; normal READ uses off-chip ECC.
+						sim_time_type ecc_latency = 0;
+						if (tr->Type == Transaction_Type::IFP_GEMV) {
+							ECC_Result r = _my_instance->ecc_engine->Attempt_onchip_correction(
+								block->Erase_count, retention_time_hours, page_reads);
+							NVM_Transaction_Flash_IFP* ifp_tr = (NVM_Transaction_Flash_IFP*)tr;
+							if (r.on_chip_success) {
+								// On-chip ECC succeeded: only retry latency added; result vector transferred.
+								ecc_latency = _my_instance->ecc_engine->Get_onchip_retry_latency(r.retry_count);
+								ifp_tr->IFP_offchip_fallback = false;
+								if (r.retry_count > 0) {
+									Stats::Total_ECC_retries += (unsigned long)r.retry_count;
+									for (int i = 0; i < r.retry_count; i++) {
+										block->Record_ecc_retry();
+									}
+								}
+							} else {
+								// On-chip ECC exhausted: full page goes off-chip; GEMV done by controller.
+								ecc_latency = _my_instance->ecc_engine->Get_IFP_offchip_fallback_latency(
+									Flash_Parameter_Set::Controller_GEMV_Latency);
+								ifp_tr->IFP_offchip_fallback = true;
+								Stats::Total_ECC_retries += _my_instance->ecc_engine->Get_onchip_max_retries();
+								Stats::Total_ECC_failures++;
+								Stats::Total_IFP_offchip_fallbacks++;
+							}
+							ifp_tr->ECC_retry_count = (r.retry_count > 0) ? (unsigned int)r.retry_count : 0;
+							ifp_tr->ECC_retry_needed = (r.retry_count != 0);
+						} else {
+							// Normal READ: off-chip ECC (always succeeds).
+							ECC_Result r = _my_instance->ecc_engine->Attempt_offchip_correction(
+								block->Erase_count, retention_time_hours, page_reads);
+							ecc_latency = _my_instance->ecc_engine->Get_offchip_ECC_latency(r.retry_count);
+							if (r.retry_count > 0) {
+								Stats::Total_ECC_retries += (unsigned long)r.retry_count;
+								for (int i = 0; i < r.retry_count; i++) {
+									block->Record_ecc_retry();
+								}
+							}
+							// Off-chip ECC always succeeds (force_success=true); this branch should not fire.
+							if (r.retry_count < 0) {
+								Stats::Total_ECC_uncorrectable++;
+								Stats::Total_ECC_failures++;
+								block->Has_uncorrectable_errors = true;
+								block->Uncorrectable_errors++;
+							}
+						}
 						tr->STAT_execution_time += ecc_latency;
 						tr->ECC_decode_latency = ecc_latency;
 
-						// Track ECC retries in block metadata for per-block analysis
-						if (retry_count > 0) {
-							Stats::Total_ECC_retries += (unsigned long)retry_count;
-							// NEW: Record retry in block for read-disturb analysis
-							for (int i = 0; i < retry_count; i++) {
-								block->Record_ecc_retry();
-							}
-						}
-						if (retry_count < 0) {
-							Stats::Total_ECC_uncorrectable++;
-							Stats::Total_ECC_failures++;
-							// NEW: Mark block as having uncorrectable errors
-							block->Has_uncorrectable_errors = true;
-							block->Uncorrectable_errors++;
-						}
-
-						// Check read-reclaim on EVERY read completion (not just ECC failures)
-						// Read-reclaim is proactive: triggers based on read count threshold alone
+						// Check read-reclaim on EVERY read completion (proactive, based on read count threshold).
 						if (_my_instance->gc_wl_unit_ref != NULL) {
 							_my_instance->gc_wl_unit_ref->Check_read_reclaim_required(tr->Address, block->Read_count);
-						}
-
-						if (tr->Type == Transaction_Type::IFP_GEMV) {
-							((NVM_Transaction_Flash_IFP*)tr)->ECC_retry_count = (retry_count > 0) ? (unsigned int)retry_count : 0;
-							((NVM_Transaction_Flash_IFP*)tr)->ECC_retry_needed = (retry_count != 0);
 						}
 					}
 				}
@@ -751,10 +768,24 @@ namespace SSD_Components {
 		dieBKE->ActiveTransfer = tr;
 		channels[tr->Address.ChannelID]->Chips[tr->Address.ChipID]->StartDataOutXfer();
 		chipBKE->Status = ChipStatus::DATA_OUT;
-		Simulator->Register_sim_event(Simulator->Time() + tr->ECC_decode_latency + NVDDR2DataOutTransferTime(tr->Data_and_metadata_size_in_byte, channels[tr->Address.ChannelID]),
+
+		// IFP: transfer result vector when on-chip ECC succeeds; full page when fallback to off-chip.
+		unsigned int transfer_size = tr->Data_and_metadata_size_in_byte;
+		if (tr->Type == Transaction_Type::IFP_GEMV) {
+			NVM_Transaction_Flash_IFP* ifp = (NVM_Transaction_Flash_IFP*)tr;
+			if (!ifp->IFP_offchip_fallback) {
+				unsigned int result_size = ifp->IFP_result_data_size;
+				if (result_size > 0 && result_size < transfer_size) {
+					transfer_size = result_size;
+				}
+			}
+			// IFP_offchip_fallback=true: full page kept for off-chip ECC
+		}
+
+		Simulator->Register_sim_event(Simulator->Time() + tr->ECC_decode_latency + NVDDR2DataOutTransferTime(transfer_size, channels[tr->Address.ChannelID]),
 			this, dieBKE, (int)NVDDR2_SimEventType::READ_DATA_TRANSFERRED);
 
-		tr->STAT_transfer_time += tr->ECC_decode_latency + NVDDR2DataOutTransferTime(tr->Data_and_metadata_size_in_byte, channels[tr->Address.ChannelID]);
+		tr->STAT_transfer_time += tr->ECC_decode_latency + NVDDR2DataOutTransferTime(transfer_size, channels[tr->Address.ChannelID]);
 		channels[tr->Address.ChannelID]->SetStatus(BusChannelStatus::BUSY, channels[tr->Address.ChannelID]->Chips[tr->Address.ChipID]);
 	}
 

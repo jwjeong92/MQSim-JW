@@ -17,43 +17,75 @@ namespace SSD_Components
         unsigned long long size_bytes;      // Total model size in bytes
         unsigned int num_layers;            // Number of transformer layers
         unsigned int hidden_dim;            // Hidden dimension size
+        unsigned int num_heads;             // [New] Number of attention heads
+        unsigned int intermediate_dim;      // [New] FFN intermediate dimension
         unsigned long long weights_per_layer; // Bytes per layer
 
         // Popular models (INT8 quantization)
         static LLM_Model_Spec Llama2_7B() {
-            return {"Llama2-7B", 7ULL * 1024 * 1024 * 1024, 32, 4096,
+            // Hidden: 4096, Heads: 32, Inter: 11008
+            return {"Llama2-7B", 7ULL * 1024 * 1024 * 1024, 32, 4096, 32, 11008,
                     (7ULL * 1024 * 1024 * 1024) / 32};
         }
 
         static LLM_Model_Spec Llama2_13B() {
-            return {"Llama2-13B", 13ULL * 1024 * 1024 * 1024, 40, 5120,
+            // Hidden: 5120, Heads: 40, Inter: 13824
+            return {"Llama2-13B", 13ULL * 1024 * 1024 * 1024, 40, 5120, 40, 13824,
                     (13ULL * 1024 * 1024 * 1024) / 40};
         }
 
         static LLM_Model_Spec Llama2_70B() {
-            return {"Llama2-70B", 70ULL * 1024 * 1024 * 1024, 80, 8192,
+            // Hidden: 8192, Heads: 64 (GQA), Inter: 28672
+            return {"Llama2-70B", 70ULL * 1024 * 1024 * 1024, 80, 8192, 64, 28672,
                     (70ULL * 1024 * 1024 * 1024) / 80};
         }
 
         static LLM_Model_Spec OPT_6_7B() {
-            return {"OPT-6.7B", 7ULL * 1024 * 1024 * 1024, 32, 4096,
+            // Hidden: 4096, Heads: 32, Inter: 16384 (4*h)
+            return {"OPT-6.7B", 7ULL * 1024 * 1024 * 1024, 32, 4096, 32, 16384,
                     (7ULL * 1024 * 1024 * 1024) / 32};
         }
     };
 
+    // Offload mode for LLM inference
+    enum class OffloadMode {
+        WEIGHT_ONLY,    // Normal read: SSD reads weights to host, host does GEMV (trace type "1")
+        WEIGHT_COMPUTE  // IFP GEMV: SSD reads weights AND computes dot-product in-flash (trace type "2")
+    };
+
     // Inference configuration
     struct LLM_Inference_Config {
-        unsigned int num_tokens_to_generate;  // e.g., 10000, 50000, 100000
+        unsigned int num_tokens_to_generate;  // e.g., 10000
         unsigned int prefill_length;          // Initial prompt length (default: 512)
         unsigned int batch_size;              // Always 1 for edge inference
-        double compute_time_per_token_us;     // Compute delay between reads (microseconds)
+        double compute_time_per_token_us;     // [For Weight-Only] Fixed host delay
+        double host_tflops;                   // [New] Host compute performance (FP16 TFLOPS)
+        double pcie_bandwidth_gbps;
+        OffloadMode offload_mode;             // Weight-only or weight+compute
 
         LLM_Inference_Config() :
             num_tokens_to_generate(10000),
             prefill_length(512),
             batch_size(1),
-            compute_time_per_token_us(1000.0) // 1ms default
+            compute_time_per_token_us(1000.0),
+            host_tflops(100.0),               // Default: 100 TFLOPS
+            pcie_bandwidth_gbps(8.0),        // Default: PCIe Gen4 x4
+            offload_mode(OffloadMode::WEIGHT_ONLY)
         {}
+
+        // [New] Calculate latency based on TFLOPS
+        double calculate_compute_latency_us(unsigned long long flops) const {
+            // TFLOPS = 1e12 ops/sec
+            // Latency (us) = flops / (TFLOPS * 1e6)
+            // Efficiency factor included (e.g., 0.7)
+            double efficiency = 0.7;
+            return (double)flops / (host_tflops * 1e6 * efficiency);
+        }
+        
+        // (선택) 데이터 전송 시간 계산
+        double calculate_transfer_latency_us(unsigned long long bytes) const {
+            return (double)bytes / (pcie_bandwidth_gbps * 1e3); // GB/s -> B/us 변환 근사
+        }
     };
 
     class LLM_Workload_Generator
@@ -132,10 +164,8 @@ namespace SSD_Components
                 throw std::runtime_error("Cannot open trace file: " + output_file);
             }
 
-            trace << "# LLM Decode Phase Trace" << std::endl;
-            trace << "# Model: " << model.name << std::endl;
-            trace << "# Tokens to generate: " << config.num_tokens_to_generate << std::endl;
-            trace << "# Format: arrival_time(us) device_id lba size_sectors read/write(1/0)" << std::endl;
+            // Type code: "1" for normal read, "2" for IFP GEMV
+            std::string type_code = (config.offload_mode == OffloadMode::WEIGHT_COMPUTE) ? "2" : "1";
 
             unsigned long long timestamp_us = 0;
             unsigned int device_id = 0;
@@ -154,12 +184,11 @@ namespace SSD_Components
                             (unsigned long long)(page_size_bytes / 512)
                         );
 
-                        // Format: timestamp device_id lba size read(1)
                         trace << timestamp_us << " "
                               << device_id << " "
                               << lba << " "
                               << sectors_to_read << " "
-                              << "1" << std::endl;  // 1 = read
+                              << type_code << std::endl;
 
                         lba += sectors_to_read;
                         remaining_sectors -= sectors_to_read;
@@ -169,8 +198,12 @@ namespace SSD_Components
                     }
                 }
 
-                // Add compute time for GEMV operations and special functions
-                timestamp_us += (unsigned long long)config.compute_time_per_token_us;
+                // Host-side compute gap: only for weight-only mode.
+                // In weight+compute (IFP) mode, GEMV is done on-chip (ifpDotProductLatency),
+                // so no host compute delay between tokens.
+                if (config.offload_mode == OffloadMode::WEIGHT_ONLY) {
+                    timestamp_us += (unsigned long long)config.compute_time_per_token_us;
+                }
 
                 // Progress indicator
                 if ((token + 1) % 1000 == 0) {
@@ -193,10 +226,8 @@ namespace SSD_Components
                 throw std::runtime_error("Cannot open trace file: " + output_file);
             }
 
-            trace << "# LLM Full Inference Trace (Prefill + Decode)" << std::endl;
-            trace << "# Model: " << model.name << std::endl;
-            trace << "# Prefill length: " << config.prefill_length << std::endl;
-            trace << "# Tokens to generate: " << config.num_tokens_to_generate << std::endl;
+            // Type code: "1" for normal read, "2" for IFP GEMV
+            std::string type_code = (config.offload_mode == OffloadMode::WEIGHT_COMPUTE) ? "2" : "1";
 
             unsigned long long timestamp_us = 0;
             unsigned int device_id = 0;
@@ -204,8 +235,7 @@ namespace SSD_Components
             // Phase 1: Prefill (process initial prompt)
             // In prefill, KV cache is being built, so we have matrix-matrix ops
             // Still need to read all weights, but compute time is longer
-            trace << "# PREFILL PHASE START" << std::endl;
-
+            // Prefill always uses normal reads (type "1") regardless of offload mode
             for (const auto& wb : weight_blocks) {
                 unsigned long long lba = wb.lba_start;
                 unsigned long long remaining_sectors = wb.lba_end - wb.lba_start + 1;
@@ -225,12 +255,10 @@ namespace SSD_Components
                 }
             }
 
-            // Prefill compute time (longer than decode)
+            // Prefill compute time (longer than decode) -- always present
             timestamp_us += (unsigned long long)(config.compute_time_per_token_us * config.prefill_length * 0.5);
 
-            trace << "# DECODE PHASE START" << std::endl;
-
-            // Phase 2: Decode (same as generate_decode_trace)
+            // Phase 2: Decode -- uses offload mode type code
             for (unsigned int token = 0; token < config.num_tokens_to_generate; token++) {
                 for (const auto& wb : weight_blocks) {
                     unsigned long long lba = wb.lba_start;
@@ -243,7 +271,7 @@ namespace SSD_Components
                         );
 
                         trace << timestamp_us << " " << device_id << " "
-                              << lba << " " << sectors_to_read << " 1" << std::endl;
+                              << lba << " " << sectors_to_read << " " << type_code << std::endl;
 
                         lba += sectors_to_read;
                         remaining_sectors -= sectors_to_read;
@@ -251,7 +279,9 @@ namespace SSD_Components
                     }
                 }
 
-                timestamp_us += (unsigned long long)config.compute_time_per_token_us;
+                if (config.offload_mode == OffloadMode::WEIGHT_ONLY) {
+                    timestamp_us += (unsigned long long)config.compute_time_per_token_us;
+                }
 
                 if ((token + 1) % 1000 == 0) {
                     std::cout << "Generated trace for " << (token + 1) << " tokens" << std::endl;
@@ -269,15 +299,15 @@ namespace SSD_Components
                 throw std::runtime_error("Cannot open trace file: " + output_file);
             }
 
-            trace << "# LLM Single-Iteration Trace (Compact)" << std::endl;
-            trace << "# Model: " << model.name << std::endl;
-            trace << "# This trace represents ONE token generation (one pass through all weights)" << std::endl;
-            trace << "# To simulate N tokens, use <Relay_Count>N</Relay_Count> in workload config" << std::endl;
-            trace << "# Compute time per iteration: " << config.compute_time_per_token_us << " us" << std::endl;
-            trace << "# Format: arrival_time(us) device_id lba size_sectors read/write(1/0)" << std::endl;
+            // Type code: "1" for normal read, "2" for IFP GEMV
+            std::string type_code = (config.offload_mode == OffloadMode::WEIGHT_COMPUTE) ? "2" : "1";
 
             unsigned long long timestamp_us = 0;
             unsigned int device_id = 0;
+            
+            // Assume current sequence length is prefill length + 1 (start of decode)
+            // For more accurate growing latency, full decode trace is required.
+            unsigned int current_seq_len = config.prefill_length + 1;
 
             // Single iteration: Read ALL weight matrices once
             for (const auto& wb : weight_blocks) {
@@ -296,7 +326,7 @@ namespace SSD_Components
                           << device_id << " "
                           << lba << " "
                           << sectors_to_read << " "
-                          << "1" << std::endl;  // 1 = read
+                          << type_code << std::endl;
 
                     lba += sectors_to_read;
                     remaining_sectors -= sectors_to_read;
@@ -304,10 +334,63 @@ namespace SSD_Components
                     // Small delay between page reads (flash read latency ~30us)
                     timestamp_us += 30;
                 }
-            }
+                
+                // [New] Inject Host Compute & Transfer Latency for IFP Mode
+                if (config.offload_mode == OffloadMode::WEIGHT_COMPUTE) {
+                    unsigned long long flops = 0;
+                    unsigned long long transfer_bytes = 0; // Bytes to transfer SSD -> Host
 
-            // Add compute time for GEMV operations and special functions at the end
-            timestamp_us += (unsigned long long)config.compute_time_per_token_us;
+                    // FP16 size = 2 bytes
+                    unsigned int bytes_per_elem = 2; 
+
+                    if (wb.matrix_name == "Q_proj" || wb.matrix_name == "K_proj" || wb.matrix_name == "V_proj") {
+                        // Result: Hidden Dimension vector (per head, but aggregated)
+                        transfer_bytes = model.hidden_dim * bytes_per_elem;
+
+                        if (wb.matrix_name == "V_proj") {
+                            // After collecting Q, K, V: Host calculates Attention
+                            // FLOPs approx: 4 * Hidden * SeqLen
+                            flops = 4ULL * model.hidden_dim * current_seq_len;
+                        }
+                    } 
+                    else if (wb.matrix_name == "O_proj") {
+                        // Result: Hidden Dimension vector
+                        transfer_bytes = model.hidden_dim * bytes_per_elem;
+                        // Host: Residual Add + Norm
+                        flops = 4ULL * model.hidden_dim;
+                    }
+                    else if (wb.matrix_name == "FFN1") {
+                        // FFN Expansion (Gate/Up): Result is Intermediate Dim
+                        transfer_bytes = model.intermediate_dim * bytes_per_elem;
+                        // Host: Activation (SiLU)
+                        flops = 2ULL * model.intermediate_dim; 
+                    }
+                    else if (wb.matrix_name == "FFN2") {
+                        // FFN Reduction (Down): Result is Hidden Dim
+                        transfer_bytes = model.hidden_dim * bytes_per_elem;
+                        // Host: Residual Add + Norm
+                        flops = 4ULL * model.hidden_dim;
+                    }
+
+                    // Apply Latency (Transfer + Compute)
+                    double total_latency = 0.0;
+                    if (transfer_bytes > 0) {
+                        total_latency += config.calculate_transfer_latency_us(transfer_bytes);
+                    }
+                    if (flops > 0) {
+                        total_latency += config.calculate_compute_latency_us(flops);
+                    }
+                    
+                    if (total_latency > 0) {
+                        timestamp_us += (unsigned long long)std::ceil(total_latency);
+                    }
+                }
+            } // End of weight_blocks loop
+
+            // Host-side compute gap: only for weight-only mode.
+            if (config.offload_mode == OffloadMode::WEIGHT_ONLY) {
+                timestamp_us += (unsigned long long)config.compute_time_per_token_us;
+            }
 
             trace.close();
 

@@ -31,6 +31,7 @@ namespace SSD_Components
 	unsigned long Stats::Total_ECC_failures = 0;
 	unsigned long Stats::Total_ECC_retries = 0;
 	unsigned long Stats::Total_ECC_uncorrectable = 0;
+	unsigned long Stats::Total_IFP_offchip_fallbacks = 0;
 	unsigned int  Stats::CMT_hits = 0, Stats::readTR_CMT_hits = 0, Stats::writeTR_CMT_hits = 0;
 	unsigned int  Stats::CMT_miss = 0, Stats::readTR_CMT_miss = 0, Stats::writeTR_CMT_miss = 0;
 	unsigned int  Stats::total_CMT_queries = 0, Stats::total_readTR_CMT_queries = 0, Stats::total_writeTR_CMT_queries = 0;
@@ -84,6 +85,7 @@ namespace SSD_Components
 		Total_ECC_failures = 0;
 		Total_ECC_retries = 0;
 		Total_ECC_uncorrectable = 0;
+		Total_IFP_offchip_fallbacks = 0;
 
 		for (stream_id_type stream_id = 0; stream_id < MAX_SUPPORT_STREAMS; stream_id++) {
 			Total_flash_reads_for_mapping_per_stream[stream_id] = 0;

@@ -14,7 +14,10 @@ void print_usage(const char* prog_name) {
     std::cout << "                  compact = single iteration (recommended, use with Relay_Count)" << std::endl;
     std::cout << "                  decode  = full token sequence (large file)" << std::endl;
     std::cout << "                  full    = prefill + decode (very large file)" << std::endl;
-    std::cout << "  -c <compute>  Compute time per token in us (default: 1000)" << std::endl;
+    std::cout << "  -mode <mode>  Offload mode (default: weight_only)" << std::endl;
+    std::cout << "                  weight_only    = normal SSD reads (type 1), host does GEMV" << std::endl;
+    std::cout << "                  weight_compute = IFP GEMV in-flash (type 2), no host compute gap" << std::endl;
+    std::cout << "  -c <compute>  Host compute time per token in us (default: 1000, weight_only mode only)" << std::endl;
     std::cout << "  -h            Show this help message" << std::endl;
 }
 
@@ -25,6 +28,8 @@ int main(int argc, char* argv[]) {
     std::string output_file = "llm_trace.txt";
     std::string trace_type = "compact";  // Changed default to compact
     double compute_time_us = 1000.0;
+
+    std::string offload_mode_str = "weight_only";
 
     // Parse command line arguments
     for (int i = 1; i < argc; i++) {
@@ -40,6 +45,8 @@ int main(int argc, char* argv[]) {
             output_file = argv[++i];
         } else if (arg == "-t" && i + 1 < argc) {
             trace_type = argv[++i];
+        } else if (arg == "-mode" && i + 1 < argc) {
+            offload_mode_str = argv[++i];
         } else if (arg == "-c" && i + 1 < argc) {
             compute_time_us = std::stod(argv[++i]);
         }
@@ -65,6 +72,16 @@ int main(int argc, char* argv[]) {
     config.num_tokens_to_generate = num_tokens;
     config.compute_time_per_token_us = compute_time_us;
 
+    // Set offload mode
+    if (offload_mode_str == "weight_compute" || offload_mode_str == "ifp") {
+        config.offload_mode = OffloadMode::WEIGHT_COMPUTE;
+    } else if (offload_mode_str == "weight_only" || offload_mode_str == "normal") {
+        config.offload_mode = OffloadMode::WEIGHT_ONLY;
+    } else {
+        std::cerr << "Unknown offload mode: " << offload_mode_str << std::endl;
+        return 1;
+    }
+
     // SSD configuration (matches typical Cambricon-LLM setup)
     unsigned long long ssd_capacity = 256ULL * 1024 * 1024 * 1024; // 256GB
     unsigned int page_size = 16 * 1024; // 16KB
@@ -75,6 +92,7 @@ int main(int argc, char* argv[]) {
     std::cout << "Tokens to generate: " << num_tokens << std::endl;
     std::cout << "Output file: " << output_file << std::endl;
     std::cout << "Trace type: " << trace_type << std::endl;
+    std::cout << "Offload mode: " << (config.offload_mode == OffloadMode::WEIGHT_COMPUTE ? "weight+compute (IFP GEMV)" : "weight_only (normal read)") << std::endl;
     std::cout << "==========================\n" << std::endl;
 
     // Create generator

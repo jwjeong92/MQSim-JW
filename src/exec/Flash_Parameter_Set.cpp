@@ -36,6 +36,14 @@ double Flash_Parameter_Set::ECC_Retention_Factor = 1e-20;
 unsigned int Flash_Parameter_Set::ECC_Correction_Capability = 40;//40 bits per 1 KiB codeword
 unsigned int Flash_Parameter_Set::ECC_Codeword_Size = 1024;//1 KiB
 unsigned int Flash_Parameter_Set::IFP_Aggregation_Mode = 0;
+unsigned int Flash_Parameter_Set::IFP_Input_Dim = 4096;
+unsigned int Flash_Parameter_Set::OnChip_ECC_Correction_Capability = 40;
+unsigned int Flash_Parameter_Set::OnChip_ECC_Codeword_Size = 1024;
+double Flash_Parameter_Set::ECC_Error_Reduction_Rate = 0.5;
+double Flash_Parameter_Set::ECC_Fixed_RBER = 0.0;
+int Flash_Parameter_Set::ECC_Fixed_Retry_Count = -1;
+bool Flash_Parameter_Set::ECC_Use_Binomial = true;
+sim_time_type Flash_Parameter_Set::Controller_GEMV_Latency = 5000;
 
 void Flash_Parameter_Set::XML_serialize(Utils::XmlWriter& xmlwriter)
 {
@@ -195,6 +203,38 @@ void Flash_Parameter_Set::XML_serialize(Utils::XmlWriter& xmlwriter)
 	val = std::to_string(IFP_Aggregation_Mode);
 	xmlwriter.Write_attribute_string(attr, val);
 
+	attr = "IFP_Input_Dim";
+	val = std::to_string(IFP_Input_Dim);
+	xmlwriter.Write_attribute_string(attr, val);
+
+	attr = "OnChip_ECC_Correction_Capability";
+	val = std::to_string(OnChip_ECC_Correction_Capability);
+	xmlwriter.Write_attribute_string(attr, val);
+
+	attr = "OnChip_ECC_Codeword_Size";
+	val = std::to_string(OnChip_ECC_Codeword_Size);
+	xmlwriter.Write_attribute_string(attr, val);
+
+	attr = "ECC_Error_Reduction_Rate";
+	val = std::to_string(ECC_Error_Reduction_Rate);
+	xmlwriter.Write_attribute_string(attr, val);
+
+	attr = "ECC_Fixed_RBER";
+	val = std::to_string(ECC_Fixed_RBER);
+	xmlwriter.Write_attribute_string(attr, val);
+
+	attr = "ECC_Fixed_Retry_Count";
+	val = std::to_string(ECC_Fixed_Retry_Count);
+	xmlwriter.Write_attribute_string(attr, val);
+
+	attr = "ECC_Use_Binomial";
+	val = ECC_Use_Binomial ? "true" : "false";
+	xmlwriter.Write_attribute_string(attr, val);
+
+	attr = "Controller_GEMV_Latency";
+	val = std::to_string(Controller_GEMV_Latency);
+	xmlwriter.Write_attribute_string(attr, val);
+
 	xmlwriter.Write_close_tag();
 }
 
@@ -314,6 +354,30 @@ void Flash_Parameter_Set::XML_deserialize(rapidxml::xml_node<> *node)
 			} else if (strcmp(param->name(), "IFP_Aggregation_Mode") == 0) {
 				std::string val = param->value();
 				IFP_Aggregation_Mode = std::stoul(val);
+			} else if (strcmp(param->name(), "IFP_Input_Dim") == 0) {
+				std::string val = param->value();
+				IFP_Input_Dim = std::stoul(val);
+			} else if (strcmp(param->name(), "OnChip_ECC_Correction_Capability") == 0) {
+				std::string val = param->value();
+				OnChip_ECC_Correction_Capability = std::stoul(val);
+			} else if (strcmp(param->name(), "OnChip_ECC_Codeword_Size") == 0) {
+				std::string val = param->value();
+				OnChip_ECC_Codeword_Size = std::stoul(val);
+			} else if (strcmp(param->name(), "ECC_Error_Reduction_Rate") == 0) {
+				std::string val = param->value();
+				ECC_Error_Reduction_Rate = std::stod(val);
+			} else if (strcmp(param->name(), "ECC_Fixed_RBER") == 0) {
+				std::string val = param->value();
+				ECC_Fixed_RBER = std::stod(val);
+			} else if (strcmp(param->name(), "ECC_Fixed_Retry_Count") == 0) {
+				std::string val = param->value();
+				ECC_Fixed_Retry_Count = std::stoi(val);
+			} else if (strcmp(param->name(), "ECC_Use_Binomial") == 0) {
+				std::string val = param->value();
+				ECC_Use_Binomial = (val == "true" || val == "1");
+			} else if (strcmp(param->name(), "Controller_GEMV_Latency") == 0) {
+				std::string val = param->value();
+				Controller_GEMV_Latency = std::stoull(val);
 			}
 		}
 	} catch (...) {

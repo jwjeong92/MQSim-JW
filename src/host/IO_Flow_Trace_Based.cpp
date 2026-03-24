@@ -41,6 +41,7 @@ Host_IO_Request *IO_Flow_Trace_Based::Generate_next_request()
 	{
 		request->Type = Host_IO_Request_Type::IFP_GEMV;
 		STAT_generated_read_request_count++;
+		STAT_generated_ifp_request_count++;
 	}
 	else
 	{

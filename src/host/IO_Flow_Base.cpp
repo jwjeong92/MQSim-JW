@@ -20,7 +20,15 @@ IO_Flow_Base::IO_Flow_Base(const sim_object_id_type &name, uint16_t flow_id, LHA
 																												STAT_sum_request_delay(0), STAT_sum_request_delay_read(0), STAT_sum_request_delay_write(0),
 																												STAT_min_request_delay(MAXIMUM_TIME), STAT_min_request_delay_read(MAXIMUM_TIME), STAT_min_request_delay_write(MAXIMUM_TIME),
 																												STAT_max_request_delay(0), STAT_max_request_delay_read(0), STAT_max_request_delay_write(0),
-																												STAT_transferred_bytes_total(0), STAT_transferred_bytes_read(0), STAT_transferred_bytes_write(0), progress(0), next_progress_step(0),
+																												STAT_transferred_bytes_total(0), STAT_transferred_bytes_read(0), STAT_transferred_bytes_write(0),
+																												STAT_first_read_completion_time(MAXIMUM_TIME), STAT_last_read_completion_time(0),
+																												STAT_generated_ifp_request_count(0), STAT_serviced_ifp_request_count(0),
+																												STAT_sum_device_response_time_ifp(0),
+																												STAT_min_device_response_time_ifp(MAXIMUM_TIME), STAT_max_device_response_time_ifp(0),
+																												STAT_sum_request_delay_ifp(0),
+																												STAT_min_request_delay_ifp(MAXIMUM_TIME), STAT_max_request_delay_ifp(0),
+																												STAT_transferred_bytes_ifp(0),
+																												progress(0), next_progress_step(0),
 																												enabled_logging(enabled_logging), logging_period(logging_period), logging_file_path(logging_file_path)
 {
 	Host_IO_Request *t = NULL;
@@ -189,6 +197,11 @@ IO_Flow_Base::IO_Flow_Base(const sim_object_id_type &name, uint16_t flow_id, LHA
 				STAT_min_request_delay_read = request_delay;
 			}
 			STAT_transferred_bytes_read += request->LBA_count * SECTOR_SIZE_IN_BYTE;
+			{
+				sim_time_type now = Simulator->Time();
+				if (now < STAT_first_read_completion_time) STAT_first_read_completion_time = now;
+				if (now > STAT_last_read_completion_time) STAT_last_read_completion_time = now;
+			}
 		} else {
 			STAT_serviced_write_request_count++;
 			STAT_sum_device_response_time_write += device_response_time;
@@ -290,6 +303,27 @@ IO_Flow_Base::IO_Flow_Base(const sim_object_id_type &name, uint16_t flow_id, LHA
 				STAT_min_request_delay_read = request_delay;
 			}
 			STAT_transferred_bytes_read += request->LBA_count * SECTOR_SIZE_IN_BYTE;
+			{
+				sim_time_type now = Simulator->Time();
+				if (now < STAT_first_read_completion_time) STAT_first_read_completion_time = now;
+				if (now > STAT_last_read_completion_time) STAT_last_read_completion_time = now;
+			}
+
+			// Additionally track IFP-specific stats
+			if (request->Type == Host_IO_Request_Type::IFP_GEMV) {
+				STAT_serviced_ifp_request_count++;
+				STAT_sum_device_response_time_ifp += device_response_time;
+				STAT_sum_request_delay_ifp += request_delay;
+				if (device_response_time > STAT_max_device_response_time_ifp)
+					STAT_max_device_response_time_ifp = device_response_time;
+				if (device_response_time < STAT_min_device_response_time_ifp)
+					STAT_min_device_response_time_ifp = device_response_time;
+				if (request_delay > STAT_max_request_delay_ifp)
+					STAT_max_request_delay_ifp = request_delay;
+				if (request_delay < STAT_min_request_delay_ifp)
+					STAT_min_request_delay_ifp = request_delay;
+				STAT_transferred_bytes_ifp += request->LBA_count * SECTOR_SIZE_IN_BYTE;
+			}
 		} else {
 			STAT_serviced_write_request_count++;
 			STAT_sum_device_response_time_write += device_response_time;
@@ -585,6 +619,37 @@ IO_Flow_Base::IO_Flow_Base(const sim_object_id_type &name, uint16_t flow_id, LHA
 		val = std::to_string((double)STAT_transferred_bytes_write / ((double)Simulator->Time() / SIM_TIME_TO_SECONDS_COEFF));
 		xmlwriter.Write_attribute_string(attr, val);
 
+		// Read-phase-only metrics: denominator is the span from first to last read completion,
+		// isolating token generation from the write/offload (prefill) phase.
+		{
+			sim_time_type read_phase_duration = (STAT_last_read_completion_time > STAT_first_read_completion_time)
+				? (STAT_last_read_completion_time - STAT_first_read_completion_time) : 0;
+			double read_phase_duration_sec = (double)read_phase_duration / SIM_TIME_TO_SECONDS_COEFF;
+
+			attr = "Read_Phase_Start_Time_ns";
+			val = std::to_string((STAT_first_read_completion_time == MAXIMUM_TIME) ? 0 : STAT_first_read_completion_time);
+			xmlwriter.Write_attribute_string(attr, val);
+
+			attr = "Read_Phase_End_Time_ns";
+			val = std::to_string(STAT_last_read_completion_time);
+			xmlwriter.Write_attribute_string(attr, val);
+
+			attr = "Read_Phase_Duration_ns";
+			val = std::to_string(read_phase_duration);
+			xmlwriter.Write_attribute_string(attr, val);
+
+			attr = "Bandwidth_Read_Phase";
+			val = (read_phase_duration_sec > 0)
+				? std::to_string((double)STAT_transferred_bytes_read / read_phase_duration_sec)
+				: "0";
+			xmlwriter.Write_attribute_string(attr, val);
+
+			attr = "IOPS_Read_Phase";
+			val = (read_phase_duration_sec > 0)
+				? std::to_string((double)STAT_serviced_read_request_count / read_phase_duration_sec)
+				: "0";
+			xmlwriter.Write_attribute_string(attr, val);
+		}
 
 		attr = "Device_Response_Time";
 		val = std::to_string(Get_device_response_time());
@@ -609,6 +674,58 @@ IO_Flow_Base::IO_Flow_Base(const sim_object_id_type &name, uint16_t flow_id, LHA
 		attr = "Max_End_to_End_Request_Delay";
 		val = std::to_string(Get_max_end_to_end_request_delay());
 		xmlwriter.Write_attribute_string(attr, val);
+
+		// IFP GEMV specific metrics (only when IFP requests were serviced)
+		if (STAT_serviced_ifp_request_count > 0) {
+			attr = "IFP_GEMV_Request_Count";
+			val = std::to_string(STAT_serviced_ifp_request_count);
+			xmlwriter.Write_attribute_string(attr, val);
+
+			attr = "IFP_GEMV_Avg_Device_Response_Time_us";
+			val = std::to_string((double)STAT_sum_device_response_time_ifp / STAT_serviced_ifp_request_count / SIM_TIME_TO_MICROSECONDS_COEFF);
+			xmlwriter.Write_attribute_string(attr, val);
+
+			attr = "IFP_GEMV_Min_Device_Response_Time_us";
+			val = std::to_string((double)STAT_min_device_response_time_ifp / SIM_TIME_TO_MICROSECONDS_COEFF);
+			xmlwriter.Write_attribute_string(attr, val);
+
+			attr = "IFP_GEMV_Max_Device_Response_Time_us";
+			val = std::to_string((double)STAT_max_device_response_time_ifp / SIM_TIME_TO_MICROSECONDS_COEFF);
+			xmlwriter.Write_attribute_string(attr, val);
+
+			attr = "IFP_GEMV_Avg_End_to_End_Delay_us";
+			val = std::to_string((double)STAT_sum_request_delay_ifp / STAT_serviced_ifp_request_count / SIM_TIME_TO_MICROSECONDS_COEFF);
+			xmlwriter.Write_attribute_string(attr, val);
+
+			attr = "IFP_GEMV_Bytes_Transferred";
+			val = std::to_string((double)STAT_transferred_bytes_ifp);
+			xmlwriter.Write_attribute_string(attr, val);
+		}
+
+		// Token throughput (meaningful for trace-based flows with Relay_Count > 1)
+		{
+			unsigned int replay_count = Get_total_replay_count();
+			attr = "Replay_Count";
+			val = std::to_string(replay_count);
+			xmlwriter.Write_attribute_string(attr, val);
+
+			if (replay_count > 1) {
+				sim_time_type rp_duration = (STAT_last_read_completion_time > STAT_first_read_completion_time)
+					? (STAT_last_read_completion_time - STAT_first_read_completion_time) : 0;
+				double rp_duration_sec = (double)rp_duration / SIM_TIME_TO_SECONDS_COEFF;
+
+				if (rp_duration_sec > 0) {
+					double token_throughput = (double)replay_count / rp_duration_sec;
+					attr = "Token_Throughput_tokens_per_sec";
+					val = std::to_string(token_throughput);
+					xmlwriter.Write_attribute_string(attr, val);
+
+					attr = "Avg_Token_Latency_ms";
+					val = std::to_string(1000.0 / token_throughput);
+					xmlwriter.Write_attribute_string(attr, val);
+				}
+			}
+		}
 
 		xmlwriter.Write_close_tag();
 	}

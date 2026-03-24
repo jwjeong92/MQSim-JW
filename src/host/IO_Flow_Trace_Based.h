@@ -26,6 +26,7 @@ public:
 	void Execute_simulator_event(MQSimEngine::Sim_Event *);
 	void Get_statistics(Utils::Workload_Statistics &stats, LPA_type (*Convert_host_logical_address_to_device_address)(LHA_type lha),
 						page_status_type (*Find_NVM_subunit_access_bitmap)(LHA_type lha));
+	unsigned int Get_total_replay_count() const override { return total_replay_no; }
 
 private:
 	Trace_Time_Unit time_unit;
